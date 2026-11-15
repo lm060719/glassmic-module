@@ -42,17 +42,18 @@ function time(ms){const n=Math.max(0,Math.floor(ms/1000));return String(Math.flo
 function render(s) {
   positionAnchor=performance.now();
   say($('connection'),connected?'connected':'disconnected');$('connection').className=connected?'badge online':'badge error';
-  say($('source-mode'),['modeReal','modeFile','modeSilence'][s.mode]||'modeUnknown');
-  if(s.selected)sayRaw($('track-name'),s.selected);else say($('track-name'),'pickSound');
-  say($('track-description'),s.mode===0?'descReal':s.mode===2?'descSilence':s.paused?'descPaused':'descPlaying');
+  say($('source-mode'),s.live?'modeLive':(['modeReal','modeFile','modeSilence'][s.mode]||'modeUnknown'));
+  if(s.live)sayRaw($('track-name'),s.liveSource);else if(s.selected)sayRaw($('track-name'),s.selected);else say($('track-name'),'pickSound');
+  say($('track-description'),s.mode===0?'descReal':s.mode===2?'descSilence':s.paused?'descPaused':s.live?'descLive':'descPlaying');
   const reads=s.clients.reduce((sum,c)=>sum+c.reads,0);
   if(s.clients.length)say($('activity'),'activity',{n:s.clients.length,reads});else say($('activity'),'waitingApps');
   $('level-fill').style.width=Math.min(100,Math.max(0,s.peak*100))+'%';
   if(!seeking){$('seek').max=Math.max(1,s.durationMs);$('seek').value=s.positionMs;}
-  $('seek').disabled=!s.selected||busy||!connected;
+  $('seek').disabled=s.live||!s.selected||busy||!connected;
+  $('loop').disabled=s.live||busy||!connected;$('speed').disabled=s.live||busy||!connected;
   $('position').textContent=time(s.positionMs);$('duration').textContent=time(s.durationMs);
   say($('play'),s.mode===1&&!s.paused?'pause':'play');$('play').setAttribute('aria-label',$('play').textContent);
-  $('play').disabled=!s.selected||busy||!connected;
+  $('play').disabled=(!s.live&&!s.selected)||busy||!connected;
   if(document.activeElement!==$('loop'))$('loop').checked=s.loop;
   for(const [id,value] of [['gain',s.gainDb],['speed',s.speed]]) {
     if(document.activeElement!==$(id))$(id).value=value;
@@ -80,7 +81,7 @@ function paintProgress(now) {
   if(state&&connected&&!document.hidden&&!seeking&&now-lastProgressPaint>=100) {
     lastProgressPaint=now;
     let position=state.positionMs;
-    if(state.mode===1&&!state.paused){position+=(now-positionAnchor)*state.speed;
+    if(state.mode===1&&!state.paused&&!state.live){position+=(now-positionAnchor)*state.speed;
       if(state.loop&&state.durationMs>0)position%=state.durationMs;}
     position=Math.min(Math.max(0,position),state.durationMs||0);
     $('seek').value=position;$('position').textContent=time(position);

@@ -1,6 +1,7 @@
 #include "protocol.h"
 #include "reader.h"
 #include "reader_regression.h"
+#include "live_regression.h"
 #include "decoder.h"
 #include "media_files.h"
 #include <cstdio>
@@ -90,6 +91,46 @@ static int selinuxProbe(const char* data,const char* backend) {
     check(observed->reads.load()>0,"sandbox consumer statistics reached root daemon");
     munmap(observed,sizeof(ClientStats));puts("SELINUX PROBE PASSED");return 0;
 }
+static int liveConnect(const char* data,const char* source,bool accepted=true) {
+    gm::Request r;r.op=gm::Op::Live;r.value=123456789012345LL;strncpy(r.text,source,sizeof(r.text)-1);
+    int fd=gm::connectDaemon(data);check(fd>=0,"live socket connected");
+    timeval timeout{3,0};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
+    setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
+    check(gm::fullWrite(fd,&r,sizeof(r)),"live handshake sent");
+    std::string reply;char byte;
+    while(reply.size()<1024&&read(fd,&byte,1)==1&&byte!='\n')reply+=byte;
+    check(reply.find(accepted?"\"ok\":true":"\"ok\":false")!=std::string::npos,"live handshake result");
+    if(!accepted){close(fd);return -1;}
+    check(reply.find("\"liveSession\":\"123456789012345\"")!=std::string::npos,"live token stays exact");
+    return fd;
+}
+static void liveIntegration(const char* data,Connection& consumer) {
+    using namespace gm;
+    liveConnect(data,"io.mo.glassmic.probe",false); // Already a recording target.
+    int fd=liveConnect(data,"com.example.music");
+    liveConnect(data,"com.example.other",false);
+    Reader reader;std::array<int16_t,960> input;input.fill(8192);std::array<float,960> out{};
+    auto feed=[&](bool audible){
+        double energy=0;
+        for(int i=0;i<15;++i){
+            check(fullWrite(fd,input.data(),input.size()*sizeof(int16_t)),"live PCM sent");usleep(20000);
+            check(reader.fill(consumer.audio,consumer.stats,out.data(),true,1,48000,out.size()),"live consumer fill");
+            if(i>5)for(float sample:out)energy+=sample*sample;
+        }
+        check(audible?energy>10:energy==0,audible?"live PCM reaches consumer":"paused live emits silence");
+    };
+    feed(true);request(data,Op::Pause);feed(false);request(data,Op::Play);feed(true);
+    close(fd);
+    for(int i=0;i<100&&consumer.audio->mode.load()!=uint32_t(Mode::Real);++i)usleep(10000);
+    check(consumer.audio->mode.load()==uint32_t(Mode::Real),"live EOF restores real microphone");
+    fd=liveConnect(data,"com.example.music");
+    for(int i=0;i<250&&consumer.audio->mode.load()!=uint32_t(Mode::Real);++i)usleep(10000);
+    check(consumer.audio->mode.load()==uint32_t(Mode::Real),"stalled producer restores real microphone");
+    char byte;check(read(fd,&byte,1)==0,"stalled producer receives EOF");close(fd);
+    fd=liveConnect(data,"com.example.music");request(data,Op::Silence);
+    check(read(fd,&byte,1)==0,"source switch closes live owner socket");close(fd);
+    request(data,Op::Real);
+}
 static int integration(const char* data,const char* daemon) {
     using namespace gm;
     request(data,Op::Targets,"io.mo.glassmic.probe");request(data,Op::Load,"test.wav");
@@ -129,6 +170,7 @@ static int integration(const char* data,const char* daemon) {
     request(data,Op::Targets,"");
     check(!a.fill(first.audio,first.stats,mono.data(),true,1,48000,960),"target removal is immediate");
     request(data,Op::Targets,"io.mo.glassmic.probe");
+    liveIntegration(data,first);
     request(data,Op::Mix,"",1);request(data,Op::MicLevel,"",150);
     // Restart only this isolated development daemon, never Android services/apps.
     request(data,Op::Stop);usleep(150000);
@@ -154,7 +196,7 @@ int main(int argc,char** argv) {
     using namespace gm;
     if(argc==4&&std::string(argv[1])=="--integration")return integration(argv[2],argv[3]);
     if(argc==4&&std::string(argv[1])=="--selinux")return selinuxProbe(argv[2],argv[3]);
-    readerRegression();
+    readerRegression();liveRegression();
     SharedAudio* audio=new SharedAudio;ClientStats stats;
     audio->heartbeatNs.store(nowNs());audio->mode.store(uint32_t(Mode::File));
     for(uint32_t i=0;i<4000;++i)sampleStore(audio,i,0.5f);

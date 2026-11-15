@@ -1,0 +1,29 @@
+GlassMic KSU 0.1.0.11 / versionCode 13
+Date: 2026-11-16 (Asia/Shanghai)
+Related: io.mo.glassmic #40, APP 1.5.1.3
+
+Changes:
+- Root-only Op::Live (16), exact string session token, PCM16 LE mono 48 kHz input.
+- Bounded jitter buffer; pause discards samples without losing byte alignment.
+- Live gain/microphone mixing; EOF or 2-second PCM stall restores real microphone.
+- Source switching closes producer socket; WebUI shows live source and disables file-only controls.
+
+Executed:
+.\scripts\host_reader_check.ps1
+Reader mixing regressions passed (six rates, mono/stereo/eight channels, float/PCM16)
+Live input regressions passed (fragmentation, priming, drift, pause, bounded backlog)
+.\scripts\build.ps1
+Native/DEX/ZIP build, TLS check and 16 KiB LOAD alignment check passed.
+New glassmic-selftest socket integration cases COMPILED ONLY (not executed).
+Playwright scripts/check_webui_live.js: all six result flags true.
+Playwright scripts/check_webui_mixing.js: all six result flags true.
+Browser used intercepted local files and mock KernelSU bridge; no network listener/device mutations.
+
+Artifact: dist/glassmic-0.1.0.11-arm64.zip
+Bytes: 1895425
+SHA256: 5818bc6b3db9f88f45376829874b67d09ef58542d8c3f4c9428b68099d718e5e
+Raw local logs (ignored): build/live-final-build.log, build/live-host-final.log,
+output/playwright/live-check.log, output/playwright/live-mixing-check.log.
+
+Limit: adb devices -l listed no devices. No Android runtime/capture/latency or real-manager UI validation.
+No emulator started. No installation or reboot performed.

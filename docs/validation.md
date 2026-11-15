@@ -1,5 +1,15 @@
 # 验证记录
 
+## 0.1.0.11 实时接入 · 2026-11-16
+
+- 模块构建通过，包括 TLS/16 KiB ELF 检查和新增 Android socket 集成测试编译。
+- MSVC 生产 Reader 与 LiveInput 回归通过，覆盖 PCM 分片、预缓冲、欠载重启、暂停清缓冲、字节对齐及积压上限。
+- Playwright 本地模拟 KernelSU 桥接通过：无选曲实时暂停/恢复、Seek/速度/循环限制、文件恢复、状态刷新无意外命令；原有混音回归也通过。未开放 HTTP 服务或连接手机。
+- 配套 APP 1.5.1.3 的 JVM 6 组回归通过；完整构建结果见 APP 仓库 tests/validation/ksu-live-1.5.1.3.md。
+- adb devices -l 无设备。新增 EOF、两秒断流、切源关闭连接等 Android socket 集成用例仅编译，未执行；实际 AudioPolicy 取音、混音听感、ROM 兼容性和延迟仍待真机验证。未启动模拟器。
+
+详细摘要与构建包 SHA-256：[0.1.0.11 日志](logs/0.1.0.11.txt)。
+
 ## 0.1.0.10 人声与伴奏混音 · 2026-11-15（Asia/Shanghai，未安装）
 
 - `scripts/build.ps1` 成功：arm64 Android 29 原生编译、16 KiB ELF 对齐、回调后端无 TLS 检查和 ZIP 打包通过。

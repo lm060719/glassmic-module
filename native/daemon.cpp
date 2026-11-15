@@ -1,5 +1,6 @@
 #include "protocol.h"
 #include "decoder.h"
+#include "live_input.h"
 #include <array>
 #include <cmath>
 #include <csignal>
@@ -38,13 +39,18 @@ public:
     std::unique_ptr<Decoder> decoder;
     bool paused=true, loop=false, eof=false, mix=false;
     uint32_t micLevel=100;
+    int liveFd=-1;
+    std::string liveSource;
+    int64_t liveSession=0;
+    uint64_t liveLastData=0;
+    LiveInput liveInput;
     float gain=1, speed=1, peak=0;
     uint64_t sourcePosition=0, duration=0;
     std::array<float,BLOCK*4+64> cache{};
     size_t cached=0;
     double phase=0;
     explicit Engine(std::string path):data(std::move(path)),runtime(data==DEFAULT_DATA?"/dev/glassmic":data+"/runtime"){}
-    ~Engine(){if(audio)munmap(audio,sizeof(SharedAudio));if(masterFd>=0)close(masterFd);if(readFd>=0)close(readFd);}
+    ~Engine(){if(liveFd>=0)close(liveFd);if(audio)munmap(audio,sizeof(SharedAudio));if(masterFd>=0)close(masterFd);if(readFd>=0)close(readFd);}
     bool init() {
         mkdir(runtime.c_str(),0700);mkdir((runtime+"/clients").c_str(),0700);
         masterFd=open((runtime+"/audio.shm").c_str(),O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0600);
@@ -154,8 +160,34 @@ public:
             ++it;
         }
     }
+    void closeLive() {
+        if(liveFd>=0){shutdown(liveFd,SHUT_RDWR);close(liveFd);liveFd=-1;}
+        liveSource.clear();liveSession=0;liveLastData=0;liveInput=LiveInput{};
+    }
+    void fillLive(std::array<float,BLOCK>& out) {
+        uint8_t bytes[4096];
+        // A malicious/fast producer must not monopolize the pump or control mutex.
+        for(int batch=0;batch<8;++batch) {
+            ssize_t n=recv(liveFd,bytes,sizeof(bytes),MSG_DONTWAIT);
+            if(n>0){liveInput.push(bytes,size_t(n));liveLastData=nowNs();continue;}
+            if(n<0&&(errno==EINTR))continue;
+            if(n<0&&(errno==EAGAIN||errno==EWOULDBLOCK))break;
+            closeLive();paused=true;resetGeneration();audio->mode.store(uint32_t(Mode::Real));return;
+        }
+        if(nowNs()-liveLastData>2000000000ULL) {
+            closeLive();paused=true;resetGeneration();audio->mode.store(uint32_t(Mode::Real));return;
+        }
+        if(paused){liveInput.discard();return;}
+        liveInput.read(out.data(),out.size());
+        for(float& value:out) {
+            value*=gain;float a=fabsf(value);
+            if(a>0.89f)value=copysignf(0.89f+0.11f*tanhf((a-0.89f)/0.11f),value);
+            peak=std::max(peak,fabsf(value));
+        }
+    }
     void fill(std::array<float,BLOCK>& out) {
         out.fill(0);peak=0;
+        if(liveFd>=0){fillLive(out);return;}
         if(paused||!decoder||audio->mode.load()!=uint32_t(Mode::File))return;
         const size_t need=size_t(std::ceil(BLOCK*speed+phase))+2;
         while(cached<need && !eof) {
@@ -214,8 +246,12 @@ public:
     std::string status() {
         reapClients();
         std::ostringstream o;
-        o<<"{\"ok\":true,\"version\":\"0.1.0.10\",\"mode\":"<<audio->mode.load()
+        o<<"{\"ok\":true,\"version\":\"0.1.0.11\",\"mode\":"<<audio->mode.load()
          <<",\"paused\":"<<(paused?"true":"false")<<",\"loop\":"<<(loop?"true":"false")
+         <<",\"liveSupported\":true,\"live\":"<<(liveFd>=0?"true":"false")
+         <<",\"liveSource\":"<<json(liveSource)<<",\"liveSession\":"<<json(liveSession?std::to_string(liveSession):"")
+         <<",\"liveFrames\":"<<liveInput.received<<",\"liveDropped\":"<<liveInput.dropped
+         <<",\"liveMissing\":"<<liveInput.missing<<",\"liveBufferedMs\":"<<liveInput.buffered()/48
          <<",\"mixSupported\":true,\"mix\":"<<(mix?"true":"false")<<",\"micLevel\":"<<micLevel
          <<",\"gainDb\":"<<20*log10f(gain)<<",\"speed\":"<<speed
          <<",\"positionMs\":"<<sourcePosition/48<<",\"durationMs\":"<<duration/48
@@ -252,20 +288,23 @@ public:
         switch(r.op) {
         case Op::Status:break;
         case Op::Load:
-            decoder=std::move(prepared);duration=decoder->length();sourcePosition=0;selected=text;
+            closeLive();decoder=std::move(prepared);duration=decoder->length();sourcePosition=0;selected=text;
             paused=true;resetGeneration();audio->mode.store(uint32_t(Mode::File),std::memory_order_release);break;
         case Op::Play:
+            if(liveFd>=0){paused=false;liveInput.discard();resetGeneration();break;}
             if(!decoder)return "{\"ok\":false,\"error\":\"select an audio file first\"}";
             if(sourcePosition>=duration&&duration)sourcePosition=0;
             if(!decoder->seek(sourcePosition))return "{\"ok\":false,\"error\":\"resume seek failed\"}";
             paused=false;resetGeneration();audio->mode.store(uint32_t(Mode::File),std::memory_order_release);break;
         case Op::Pause:
+            if(liveFd>=0)liveInput.discard();
             paused=true;resetGeneration();break;
         case Op::Real:
-            audio->mode.store(uint32_t(Mode::Real),std::memory_order_release);paused=true;resetGeneration();break;
+            closeLive();audio->mode.store(uint32_t(Mode::Real),std::memory_order_release);paused=true;resetGeneration();break;
         case Op::Silence:
-            audio->mode.store(uint32_t(Mode::Silence),std::memory_order_release);paused=true;resetGeneration();break;
+            closeLive();audio->mode.store(uint32_t(Mode::Silence),std::memory_order_release);paused=true;resetGeneration();break;
         case Op::Seek:
+            if(liveFd>=0)return "{\"ok\":false,\"error\":\"unavailable for live input\"}";
             if(!decoder||!decoder->seek(std::min<uint64_t>(duration,uint64_t(std::max<int64_t>(0,r.value))*48)))
                 return "{\"ok\":false,\"error\":\"seek failed\"}";
             sourcePosition=std::min<uint64_t>(duration,uint64_t(std::max<int64_t>(0,r.value))*48);resetGeneration();break;
@@ -278,18 +317,31 @@ public:
         case Op::Gain:
             gain=powf(10,std::clamp(float(r.value)/100,-24.0f,12.0f)/20);saveSettings();break;
         case Op::Speed:
+            if(liveFd>=0)return "{\"ok\":false,\"error\":\"unavailable for live input\"}";
             speed=std::clamp(float(r.value)/1000,0.5f,2.0f);
             if(decoder)decoder->seek(sourcePosition);resetGeneration();saveSettings();break;
-        case Op::Loop:loop=r.value!=0;saveSettings();break;
+        case Op::Loop:
+            if(liveFd>=0)return "{\"ok\":false,\"error\":\"unavailable for live input\"}";loop=r.value!=0;saveSettings();break;
         case Op::Targets:{
             std::set<std::string> nextTargets;std::istringstream input(text);std::string p;
             while(input>>p){if(!packageName(p)||protectedPackage(p))return "{\"ok\":false,\"error\":\"invalid or protected package\"}";nextTargets.insert(p);}
+            if(liveFd>=0&&nextTargets.count(liveSource))return "{\"ok\":false,\"error\":\"capture source cannot be a target\"}";
             std::ofstream f(data+"/targets.txt.tmp");
             if(!f)return "{\"ok\":false,\"error\":\"cannot save targets\"}";
             for(auto& p:nextTargets)f<<p<<'\n';f.close();
             if(rename((data+"/targets.txt.tmp").c_str(),(data+"/targets.txt").c_str()))
                 return "{\"ok\":false,\"error\":\"cannot save targets\"}";
             targets=std::move(nextTargets);mirrorTargets();for(auto& c:clients)c->stats->allowed.store(allowed(c->package));break;}
+        case Op::Live:{
+            if(liveFd>=0)return "{\"ok\":false,\"error\":\"live input already active\"}";
+            if(!packageName(text)||protectedPackage(text)||targets.count(text)||r.value<=0)
+                return "{\"ok\":false,\"error\":\"invalid live source or session\"}";
+            int fd=fcntl(socket,F_DUPFD_CLOEXEC,0);
+            if(fd<0)return "{\"ok\":false,\"error\":\"cannot open live input\"}";
+            int receiveBuffer=8192;setsockopt(fd,SOL_SOCKET,SO_RCVBUF,&receiveBuffer,sizeof(receiveBuffer));
+            liveFd=fd;liveSource=text;liveSession=r.value;liveLastData=nowNs();liveInput=LiveInput{};
+            paused=false;resetGeneration();audio->mode.store(uint32_t(Mode::File),std::memory_order_release);
+            return "{\"ok\":true,\"liveSession\":"+json(std::to_string(liveSession))+"}";}
         case Op::Attach:{
             reapClients();
             if(r.uid<10000||!r.pid||!allowed(text)||clients.size()>=128)return "";
@@ -309,7 +361,7 @@ public:
         case Op::Delete:{
             if(!mediaName(text))return "{\"ok\":false,\"error\":\"invalid filename\"}";
             if(unlink((data+"/media/"+text).c_str()))return "{\"ok\":false,\"error\":\"cannot delete file\"}";
-            if(selected==text){audio->mode.store(uint32_t(Mode::Real));paused=true;decoder.reset();selected.clear();sourcePosition=duration=0;resetGeneration();}
+            if(selected==text){if(liveFd<0){audio->mode.store(uint32_t(Mode::Real));paused=true;resetGeneration();}decoder.reset();selected.clear();sourcePosition=duration=0;}
             break;}
         default:return "{\"ok\":false,\"error\":\"unknown command\"}";
         }

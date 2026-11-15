@@ -1,2 +1,3 @@
 #include "reader_regression.h"
-int main() { readerRegression(); }
+#include "live_regression.h"
+int main() { readerRegression();liveRegression(); }

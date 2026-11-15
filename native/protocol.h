@@ -22,7 +22,7 @@ inline bool labelSharedFile(int fd) {
     if(fsetxattr(fd,"security.selinux",context,sizeof(context),0)==0)return true;
     return false;
 }
-enum class Op : uint32_t { Status, Load, Play, Pause, Real, Silence, Seek, Gain, Speed, Loop, Targets, Attach, Stop, Delete, Mix, MicLevel };
+enum class Op : uint32_t { Status, Load, Play, Pause, Real, Silence, Seek, Gain, Speed, Loop, Targets, Attach, Stop, Delete, Mix, MicLevel, Live };
 struct Request {
     uint32_t magic = MAGIC;
     Op op = Op::Status;
@@ -30,6 +30,8 @@ struct Request {
     uint32_t uid = 0, pid = 0;
     char text[4096]{};
 };
+static_assert(sizeof(Request)==4120);
+static_assert(uint32_t(Op::Live)==16);
 inline bool fullWrite(int fd, const void* ptr, size_t n) {
     auto p = static_cast<const uint8_t*>(ptr);
     while(n) { ssize_t k = ::write(fd,p,n); if(k<0 && errno==EINTR) continue; if(k<=0) return false; p+=k; n-=size_t(k); }

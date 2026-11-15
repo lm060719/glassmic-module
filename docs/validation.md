@@ -1,4 +1,14 @@
 # 验证记录
+
+## 0.1.0.10 人声与伴奏混音 · 2026-11-15（Asia/Shanghai，未安装）
+
+- `scripts/build.ps1` 成功：arm64 Android 29 原生编译、16 KiB ELF 对齐、回调后端无 TLS 检查和 ZIP 打包通过。
+- `scripts/host_reader_check.ps1` 成功：直接编译生产 `Reader`，覆盖 8/16/44.1/48/96/192 kHz、1/2/8 声道、PCM16/float、独立人声声道、0/100/200% 增益、正负过载限幅、非有限输入、暂停/欠载、静音、真实麦克风和目标撤销/心跳过期透传。
+- `scripts/check_webui_mixing.js` 使用 `mock_webui.js`，Playwright 通过默认关闭、音量上下限、外部设置轮询同步（滑块保持焦点）、旧模块/旧后端提示、断线恢复、中英文切换。测试页面通过本机浏览器请求拦截载入，无网络监听器，无手机命令。
+- APP 1.5.1.2 / versionCode 35：Debug、Release（未签名）构建成功，5 组 JVM 回归通过，包括新增混音命令边界校验。
+- `adb devices -l` 无设备。Android `glassmic-selftest` 已编译，新增混音设置跨守护进程重启与暂停/静音集成断言，但本次未在真机运行；尚未确认实际 AAudio、AudioRecord、OpenSL 录音效果与 ROM 音频处理影响。未启动模拟器，未安装模块或重启手机/目标应用。
+- 公共共享内存版本保持 v1：新增字段使用尾部预留空间，静态断言固定结构大小和旧字段偏移。旧后端继续替换录音，需更新后重新加载后端才能混音。
+
 ## 0.1.0.9 生效应用显示应用名 · 2026-10-18（Asia/Shanghai，未安装）
 - 构建：`scripts/build.ps1` 两次结果一致，16 KiB 对齐检查通过。
 - 接口：测试机上的 KernelSU 管理器 v3.3.1（32680）的 DEX 中有 `getPackagesInfo`/`listPackages`。上游源码显示，管理器打开模块 WebUI 前会加载应用列表（`WebViewHelper.kt`），`getPackagesInfo` 从中返回 `appLabel`；未收录的包返回 error，页面改为显示包名。

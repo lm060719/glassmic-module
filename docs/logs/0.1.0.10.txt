@@ -1,0 +1,9 @@
+GlassMic 0.1.0.10 / versionCode 12 — 2026-11-15
+scripts/build.ps1: PASS (Android arm64-v8a / API29, ELF 16 KiB alignment, backend TLS check)
+scripts/host_reader_check.ps1: Reader mixing regressions passed (six rates, mono/stereo/eight channels, float/PCM16)
+scripts/check_webui_mixing.js, mocked KernelSU bridge:
+{"defaultOff":true,"volumeBounds":true,"externalStateSync":true,"oldModuleAndClientHints":true,"disconnectRecovery":true,"english":true}
+ZIP: dist/glassmic-0.1.0.10-arm64.zip
+SHA256: a5584e9168f5c2eecc6c77062c0a3647d573e0e6973c6799844a47cfb5622e14
+Android selftest compiled; no attached physical device, not run on device. No emulator used.
+Full local build output: build/mix-final-build.log (not tracked).

@@ -1,4 +1,6 @@
+#include "protocol.h"
 #include "reader.h"
+#include "reader_regression.h"
 #include "decoder.h"
 #include "media_files.h"
 #include <cstdio>
@@ -92,6 +94,7 @@ static int integration(const char* data,const char* daemon) {
     using namespace gm;
     request(data,Op::Targets,"io.mo.glassmic.probe");request(data,Op::Load,"test.wav");
     request(data,Op::Gain,"",0);request(data,Op::Speed,"",1000);request(data,Op::Loop,"",1);
+    request(data,Op::Mix,"",0);request(data,Op::MicLevel,"",100);
     // A press on Play must advance even before any consumer attaches.
     request(data,Op::Play);usleep(180000);
     auto position=[](const std::string& status){auto start=status.find("\"positionMs\":");check(start!=std::string::npos,"position reported");return strtoull(status.c_str()+start+13,nullptr,10);};
@@ -114,11 +117,19 @@ static int integration(const char* data,const char* daemon) {
     check(first.stats->missing.load()<4000&&second.stats->missing.load()<1400,"bounded startup underrun");
     request(data,Op::Pause);a.fill(first.audio,first.stats,mono.data(),true,1,48000,960);
     check(mono[0]==0,"pause discards old buffered audio");
+    request(data,Op::Mix,"",1);request(data,Op::MicLevel,"",150);mono.fill(0.125f);
+    a.fill(first.audio,first.stats,mono.data(),true,1,48000,960);
+    check(fabsf(mono[0]-0.1875f)<0.0001f,"paused daemon applies persisted microphone gain");
+    request(data,Op::Silence);mono.fill(0.125f);
+    a.fill(first.audio,first.stats,mono.data(),true,1,48000,960);
+    check(mono[0]==0,"silence overrides enabled microphone mixing");
+    request(data,Op::Mix,"",0);
     request(data,Op::Seek,"",1000);request(data,Op::Play);usleep(30000);
     check(a.fill(first.audio,first.stats,mono.data(),true,1,48000,960),"seek resumes existing consumer");
     request(data,Op::Targets,"");
     check(!a.fill(first.audio,first.stats,mono.data(),true,1,48000,960),"target removal is immediate");
     request(data,Op::Targets,"io.mo.glassmic.probe");
+    request(data,Op::Mix,"",1);request(data,Op::MicLevel,"",150);
     // Restart only this isolated development daemon, never Android services/apps.
     request(data,Op::Stop);usleep(150000);
     pid_t pid=fork();check(pid>=0,"isolated daemon restart fork");
@@ -126,6 +137,8 @@ static int integration(const char* data,const char* daemon) {
     usleep(250000);
     std::string restored=request(data,Op::Status);
     check(restored.find("test.wav")!=std::string::npos,"selection survives daemon restart");
+    check(restored.find("\"mix\":true")!=std::string::npos&&restored.find("\"micLevel\":150")!=std::string::npos,"mix settings survive daemon restart");
+    request(data,Op::Mix,"",0);request(data,Op::MicLevel,"",100);
     check(!a.fill(first.audio,first.stats,mono.data(),true,1,48000,960),"restart defaults to real microphone");
     request(data,Op::Play);
     double after=0;
@@ -141,6 +154,7 @@ int main(int argc,char** argv) {
     using namespace gm;
     if(argc==4&&std::string(argv[1])=="--integration")return integration(argv[2],argv[3]);
     if(argc==4&&std::string(argv[1])=="--selinux")return selinuxProbe(argv[2],argv[3]);
+    readerRegression();
     SharedAudio* audio=new SharedAudio;ClientStats stats;
     audio->heartbeatNs.store(nowNs());audio->mode.store(uint32_t(Mode::File));
     for(uint32_t i=0;i<4000;++i)sampleStore(audio,i,0.5f);

@@ -1,8 +1,8 @@
 async (page) => {
   await page.addInitScript(() => {
     window.__gmCommands=[];
-    const state={ok:true,version:'0.1.0.9',mode:0,paused:true,loop:false,gainDb:0,speed:1,positionMs:0,durationMs:45000,peak:0.34,selected:'',
-      targets:['io.mo.glassmic.probe'],clients:[{package:'io.mo.glassmic.probe',pid:12345,hooks:15,reads:2048,frames:960000,missing:0,skipped:0}],
+    const state={ok:true,version:'0.1.0.10',mixSupported:true,mix:false,micLevel:100,mode:0,paused:true,loop:false,gainDb:0,speed:1,positionMs:0,durationMs:45000,peak:0.34,selected:'',
+      targets:['io.mo.glassmic.probe'],clients:[{package:'io.mo.glassmic.probe',pid:12345,mixSupported:true,hooks:15,reads:2048,frames:960000,missing:0,skipped:0}],
       files:[{name:'清晨的声音.wav',bytes:4320000},{name:"朋友的'问候.mp3",bytes:640000}]};
     window.__gmState=state;
     let clock=performance.now();
@@ -55,6 +55,8 @@ async (page) => {
           if(cmd==='silence'){state.mode=2;state.paused=true;}
           if(cmd==='loop')state.loop=Number(args[2])!==0;
           if(cmd==='seek')state.positionMs=Number(args[2]);
+          if(cmd==='mix')state.mix=Number(args[2])!==0;
+          if(cmd==='mic-level')state.micLevel=Number(args[2]);
           if(cmd==='gain')state.gainDb=Number(args[2]);
           if(cmd==='speed')state.speed=Number(args[2]);
           if(cmd==='targets')state.targets=args.slice(2);

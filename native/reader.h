@@ -1,5 +1,5 @@
 #pragma once
-#include "protocol.h"
+#include "audio_buffer.h"
 #include <array>
 #include <cmath>
 namespace gm {
@@ -11,13 +11,14 @@ class Reader {
     void configure(int rate) {
         rate_=rate;
         if(rate>=int(RATE))return;
+        constexpr double pi=3.14159265358979323846;
         double cutoff=0.45*rate/RATE;
         for(int phase=0;phase<64;++phase) {
             double sum=0;
             for(int t=0;t<17;++t) {
                 double x=t-8-double(phase)/64;
-                double sinc=fabs(x)<1e-9?2*cutoff:sin(2*M_PI*cutoff*x)/(M_PI*x);
-                double window=0.42-0.5*cos(2*M_PI*t/16)+0.08*cos(4*M_PI*t/16);
+                double sinc=fabs(x)<1e-9?2*cutoff:sin(2*pi*cutoff*x)/(pi*x);
+                double window=0.42-0.5*cos(2*pi*t/16)+0.08*cos(4*pi*t/16);
                 filter_[phase][t]=float(sinc*window);sum+=filter_[phase][t];
             }
             for(auto& v:filter_[phase])v=float(v/sum);
@@ -30,6 +31,8 @@ public:
         uint64_t heartbeat=s->heartbeatNs.load(std::memory_order_acquire);
         uint32_t mode=s->mode.load(std::memory_order_acquire);
         if(!stats->allowed.load()||mode==uint32_t(Mode::Real)||!heartbeat||heartbeat>now||now-heartbeat>500000000)return false;
+        const bool mix = mode==uint32_t(Mode::File) && s->mixEnabled.load(std::memory_order_acquire)!=0;
+        const float micGain = std::min(s->micLevel.load(std::memory_order_relaxed),200u)/100.0f;
         uint64_t write=s->writeFrame.load(std::memory_order_acquire),floor=s->floorFrame.load(std::memory_order_acquire);
         uint32_t generation=s->generation.load(std::memory_order_acquire);
         if(generation!=generation_||now-lastRead_>250000000||rate_!=rate) {
@@ -62,10 +65,20 @@ public:
                     cursor_+=step;
                 } else ++missing;
             }
-            value=std::clamp(value,-1.0f,1.0f);
+            value=std::isfinite(value)?std::clamp(value,-1.0f,1.0f):0.0f;
             for(int c=0;c<channels;++c) {
-                if(floating)static_cast<float*>(out)[f*channels+c]=value;
-                else static_cast<int16_t*>(out)[f*channels+c]=int16_t(lrintf(value*32767));
+                const int index=f*channels+c;
+                float result=value;
+                if(mix) {
+                    float mic=floating?static_cast<float*>(out)[index]:static_cast<int16_t*>(out)[index]/32768.0f;
+                    if(!std::isfinite(mic))mic=0;
+                    result+=std::clamp(mic,-1.0f,1.0f)*micGain;
+                    // Transparent below the knee; bounded even for two full-scale sources.
+                    const float magnitude=fabsf(result);
+                    if(magnitude>0.89f)result=copysignf(0.89f+0.11f*tanhf((magnitude-0.89f)/0.11f),result);
+                }
+                if(floating)static_cast<float*>(out)[index]=result;
+                else static_cast<int16_t*>(out)[index]=int16_t(lrintf(result*32767));
             }
         }
         stats->reads.fetch_add(1,std::memory_order_relaxed);

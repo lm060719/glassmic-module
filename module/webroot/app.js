@@ -10,7 +10,7 @@ let filesKey='', targetsKey='', messageTimer;
 // App names from the KernelSU manager; packages it does not know keep showing their package name.
 const labels=new Map(), labelLookups=new Set();
 let positionAnchor=0, lastProgressPaint=0, browser=null, browserLoading=false;
-let actionRevision=0;
+let actionRevision=0, micDragging=false;
 const importChoices=new Map();
 // With args (null for none), text is a translation key and follows language changes.
 function notify(text,error=false,args) {
@@ -59,6 +59,14 @@ function render(s) {
   }
   $('gain-value').textContent=Math.round(Number($('gain').value))+' dB';
   $('speed-value').textContent=Number($('speed').value).toFixed(2)+'×';
+  const mixSupported=s.mixSupported===true;
+  $('mix').checked=s.mix===true;
+  $('mix').disabled=!mixSupported||busy||!connected;
+  $('mic-level').disabled=!mixSupported||!s.mix||busy||!connected;
+  if(!micDragging)$('mic-level').value=s.micLevel??100;
+  $('mic-level-value').textContent=$('mic-level').value+'%';
+  $('mix-upgrade').hidden=mixSupported&&!s.clients.some(c=>c.mixSupported!==true);
+
   const nextTargets=JSON.stringify(s.targets);
   if(!targetsDirty&&nextTargets!==targetsKey){targetsKey=nextTargets;chosen=new Set(s.targets);$('target-packages').value=s.targets.join('\n');renderApps();}
   const key=JSON.stringify([s.files,s.selected]);
@@ -130,7 +138,7 @@ async function refresh() {
   if(refreshing||document.hidden)return;
   refreshing=true;const revision=actionRevision;
   try {const next=await command('status');if(revision===actionRevision){state=next;render(state);}}
-  catch(e){connected=false;say($('connection'),'disconnected');$('connection').className='badge error';$('play').disabled=true;$('seek').disabled=true;
+  catch(e){connected=false;say($('connection'),'disconnected');$('connection').className='badge error';$('play').disabled=true;$('seek').disabled=true;$('mix').disabled=true;$('mic-level').disabled=true;
     if(!state){$('files').replaceChildren();notify('serviceDown',true,{detail:e.message});}}
   finally{refreshing=false;}
 }
@@ -235,6 +243,10 @@ $('silence').onclick=()=>action(async()=>{state=await command('silence');});
 $('loop').onchange=()=>action(async()=>{state=await command('loop',$('loop').checked?1:0);});
 $('seek').oninput=()=>{seeking=true;$('position').textContent=time(Number($('seek').value));};
 $('seek').onchange=()=>action(async()=>{try{state=await command('seek',$('seek').value);}finally{seeking=false;}});
+$('mix').onchange=()=>action(async()=>{state=await command('mix',$('mix').checked?1:0);});
+$('mic-level').oninput=()=>{micDragging=true;$('mic-level-value').textContent=$('mic-level').value+'%';};
+$('mic-level').onchange=()=>{const value=$('mic-level').value;micDragging=false;action(async()=>{state=await command('mic-level',value);});};
+$('mic-level').onblur=()=>{micDragging=false;if(state)render(state);};
 $('gain').oninput=()=>$('gain-value').textContent=$('gain').value+' dB';
 $('speed').oninput=()=>$('speed-value').textContent=Number($('speed').value).toFixed(2)+'×';
 for(const control of ['gain','speed'])$(control).onchange=()=>action(async()=>{state=await command(control,$(control).value);});

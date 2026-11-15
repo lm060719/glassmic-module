@@ -36,7 +36,8 @@ public:
     std::set<std::string> targets;
     std::vector<std::unique_ptr<Client>> clients;
     std::unique_ptr<Decoder> decoder;
-    bool paused=true, loop=false, eof=false;
+    bool paused=true, loop=false, eof=false, mix=false;
+    uint32_t micLevel=100;
     float gain=1, speed=1, peak=0;
     uint64_t sourcePosition=0, duration=0;
     std::array<float,BLOCK*4+64> cache{};
@@ -67,6 +68,11 @@ public:
         if(!std::isfinite(speed))speed=1;
         gain=powf(10,std::clamp(db,-24.0f,12.0f)/20);
         speed=std::clamp(speed,0.5f,2.0f);
+        // Old settings stop at loop. New values default safely on migration.
+        int savedMix=0,savedMic=100;
+        if(settings>>savedMix>>savedMic) {mix=savedMix==1;micLevel=uint32_t(std::clamp(savedMic,0,200));}
+        audio->micLevel.store(micLevel,std::memory_order_relaxed);
+        audio->mixEnabled.store(mix?1:0,std::memory_order_release);
         std::ifstream selection(data+"/selection.txt");std::string previous;uint64_t previousMs=0;
         if(std::getline(selection,previous)&&mediaName(previous)) {
             selection>>previousMs;auto restored=std::make_unique<Decoder>();
@@ -138,7 +144,7 @@ public:
     }
     void saveSettings() {
         std::ofstream f(data+"/settings.txt.tmp");
-        f<<20*log10f(gain)<<' '<<speed<<' '<<loop<<'\n';f.close();
+        f<<20*log10f(gain)<<' '<<speed<<' '<<loop<<' '<<mix<<' '<<micLevel<<'\n';f.close();
         rename((data+"/settings.txt.tmp").c_str(),(data+"/settings.txt").c_str());
     }
     void reapClients() {
@@ -208,8 +214,9 @@ public:
     std::string status() {
         reapClients();
         std::ostringstream o;
-        o<<"{\"ok\":true,\"version\":\"0.1.0.9\",\"mode\":"<<audio->mode.load()
+        o<<"{\"ok\":true,\"version\":\"0.1.0.10\",\"mode\":"<<audio->mode.load()
          <<",\"paused\":"<<(paused?"true":"false")<<",\"loop\":"<<(loop?"true":"false")
+         <<",\"mixSupported\":true,\"mix\":"<<(mix?"true":"false")<<",\"micLevel\":"<<micLevel
          <<",\"gainDb\":"<<20*log10f(gain)<<",\"speed\":"<<speed
          <<",\"positionMs\":"<<sourcePosition/48<<",\"durationMs\":"<<duration/48
          <<",\"peak\":"<<peak<<",\"selected\":"<<json(selected)<<",\"targets\":[";
@@ -219,6 +226,7 @@ public:
              <<",\"reads\":"<<c->stats->reads.load()<<",\"frames\":"<<c->stats->frames.load()
              <<",\"missing\":"<<c->stats->missing.load()<<",\"skipped\":"<<c->stats->skipped.load()
              <<",\"stage\":"<<c->stats->installStage.load()<<",\"hookError\":"<<c->stats->hookError.load()
+             <<",\"mixSupported\":"<<((c->stats->capabilities.load()&CAP_MIX)?"true":"false")
              <<",\"metadataReady\":"<<c->stats->metadataReady.load()<<'}';}
         o<<"],\"files\":[";
         DIR* d=opendir((data+"/media").c_str());comma=false;
@@ -261,6 +269,12 @@ public:
             if(!decoder||!decoder->seek(std::min<uint64_t>(duration,uint64_t(std::max<int64_t>(0,r.value))*48)))
                 return "{\"ok\":false,\"error\":\"seek failed\"}";
             sourcePosition=std::min<uint64_t>(duration,uint64_t(std::max<int64_t>(0,r.value))*48);resetGeneration();break;
+        case Op::Mix:
+            if(r.value!=0&&r.value!=1)return "{\"ok\":false,\"error\":\"invalid number\"}";
+            mix=r.value!=0;audio->mixEnabled.store(mix?1:0,std::memory_order_release);saveSettings();break;
+        case Op::MicLevel:
+            if(r.value<0||r.value>200)return "{\"ok\":false,\"error\":\"invalid number\"}";
+            micLevel=uint32_t(r.value);audio->micLevel.store(micLevel,std::memory_order_release);saveSettings();break;
         case Op::Gain:
             gain=powf(10,std::clamp(float(r.value)/100,-24.0f,12.0f)/20);saveSettings();break;
         case Op::Speed:

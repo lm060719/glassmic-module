@@ -56,7 +56,7 @@ int main(int argc,char** argv) {
     else if(cmd=="real")r.op=Op::Real;else if(cmd=="silence")r.op=Op::Silence;
     else if(cmd=="stop")r.op=Op::Stop;
     else if(cmd=="targets"){r.op=Op::Targets;for(;i<argc;++i){if(!text.empty())text+='\n';text+=argv[i];}}
-    else if(cmd=="seek"||cmd=="gain"||cmd=="speed"||cmd=="loop") {
+    else if(cmd=="seek"||cmd=="gain"||cmd=="speed"||cmd=="loop"||cmd=="mix"||cmd=="mic-level") {
         if(i>=argc)return fail("value required");
         char* end=nullptr;double v=strtod(argv[i],&end);
         if(!end||*end||!std::isfinite(v)||fabs(v)>1e10)return fail("invalid number");
@@ -64,6 +64,8 @@ int main(int argc,char** argv) {
         if(cmd=="gain"){r.op=Op::Gain;r.value=int64_t(v*100);}
         if(cmd=="speed"){r.op=Op::Speed;r.value=int64_t(v*1000);}
         if(cmd=="loop"){r.op=Op::Loop;r.value=v!=0;}
+        if(cmd=="mix") {if(argc-i!=1||(v!=0&&v!=1))return fail("invalid number");r.op=Op::Mix;r.value=int64_t(v);}
+        if(cmd=="mic-level") {if(argc-i!=1||v<0||v>200||v!=floor(v))return fail("invalid number");r.op=Op::MicLevel;r.value=int64_t(v);}
     } else return fail("unknown command");
     if(text.size()>=sizeof(r.text))return fail("argument too long");
     memcpy(r.text,text.data(),text.size());

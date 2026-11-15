@@ -209,6 +209,7 @@ extern "C" __attribute__((visibility("default"))) int glassmic_prepare(int nothi
 }
 extern "C" __attribute__((visibility("default"))) void glassmic_bind(gm::SharedAudio* audio,gm::ClientStats* stats) {
     gm::mappedAudio=audio;gm::mappedStats=stats;
+    if(stats)stats->capabilities.store(gm::CAP_MIX,std::memory_order_release);
     if(stats)stats->installStage.store(1);
 }
 extern "C" __attribute__((visibility("default"))) void glassmic_metadata(JNIEnv* env,void* api) {

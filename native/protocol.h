@@ -1,4 +1,5 @@
 #pragma once
+#include "audio_buffer.h"
 #include <atomic>
 #include <algorithm>
 #include <cerrno>
@@ -15,16 +16,13 @@
 #include <unistd.h>
 
 namespace gm {
-constexpr uint32_t MAGIC = 0x474D3031, VERSION = 1;
-constexpr uint32_t RATE = 48000, CAPACITY = 48000, BLOCK = 480, CUSHION = 960;
 constexpr const char* DEFAULT_DATA = "/data/adb/glassmic";
 inline bool labelSharedFile(int fd) {
     constexpr char context[]="u:object_r:glassmic_shm:s0";
     if(fsetxattr(fd,"security.selinux",context,sizeof(context),0)==0)return true;
     return false;
 }
-enum class Op : uint32_t { Status, Load, Play, Pause, Real, Silence, Seek, Gain, Speed, Loop, Targets, Attach, Stop, Delete };
-enum class Mode : uint32_t { Real, File, Silence };
+enum class Op : uint32_t { Status, Load, Play, Pause, Real, Silence, Seek, Gain, Speed, Loop, Targets, Attach, Stop, Delete, Mix, MicLevel };
 struct Request {
     uint32_t magic = MAGIC;
     Op op = Op::Status;
@@ -32,25 +30,6 @@ struct Request {
     uint32_t uid = 0, pid = 0;
     char text[4096]{};
 };
-static_assert(std::atomic<uint64_t>::is_always_lock_free);
-static_assert(std::atomic<uint32_t>::is_always_lock_free);
-struct alignas(64) SharedAudio {
-    uint32_t magic = MAGIC, version = VERSION;
-    std::atomic<uint32_t> mode{0}, generation{1};
-    std::atomic<uint64_t> heartbeatNs{0}, writeFrame{0}, floorFrame{0};
-    std::atomic<uint32_t> samples[CAPACITY]{};
-};
-struct alignas(64) ClientStats {
-    std::atomic<uint64_t> captureNs{0}, reads{0}, frames{0}, missing{0}, skipped{0};
-    std::atomic<uint32_t> hookMask{0}, allowed{1};
-    // Use v1's reserved tail padding so existing readers keep their ABI.
-    std::atomic<uint32_t> installStage{0}, hookError{0}, metadataReady{0};
-};
-static_assert(sizeof(ClientStats)==64);
-inline uint64_t nowNs() {
-    timespec ts{}; clock_gettime(CLOCK_MONOTONIC, &ts);
-    return uint64_t(ts.tv_sec) * 1000000000ULL + ts.tv_nsec;
-}
 inline bool fullWrite(int fd, const void* ptr, size_t n) {
     auto p = static_cast<const uint8_t*>(ptr);
     while(n) { ssize_t k = ::write(fd,p,n); if(k<0 && errno==EINTR) continue; if(k<=0) return false; p+=k; n-=size_t(k); }
@@ -101,12 +80,6 @@ inline bool receiveFds(int sock, int (&fds)[2]) {
         }
     }
     return false;
-}
-inline float sampleLoad(const SharedAudio* s,uint64_t i) {
-    uint32_t u=s->samples[i%CAPACITY].load(std::memory_order_relaxed); float f; memcpy(&f,&u,4); return f;
-}
-inline void sampleStore(SharedAudio* s,uint64_t i,float f) {
-    uint32_t u; memcpy(&u,&f,4); s->samples[i%CAPACITY].store(u,std::memory_order_relaxed);
 }
 inline std::string json(const std::string& s) {
     std::string out="\"";

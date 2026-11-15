@@ -39,7 +39,11 @@
 <section id="settings" class="tab-panel" hidden>
 <div class="section-heading"><div><h2 data-i18n="soundSettings">声音设置</h2><p class="muted" data-i18n="settingsStored">设置保存在模块中</p></div></div>
 <div class="card form-card">
-<label for="gain"><span data-i18n="gain">输出增益</span> <output id="gain-value">0 dB</output></label><input type="range" id="gain" min="-24" max="12" step="1" value="0">
+<label class="switch-label"><input type="checkbox" id="mix" disabled><span data-i18n="mix">混入真实麦克风</span></label>
+<p class="muted hint" id="mix-hint" data-i18n="mixHint">仅文件模式混音；暂停伴奏时保留人声，静音关闭全部声音。</p>
+<p class="muted hint" id="mix-upgrade" hidden data-i18n="mixUpgrade">混音需要模块 0.1.0.10 或更新版本；更新后需重新启动目标应用。</p>
+<label for="mic-level"><span data-i18n="micLevel">人声音量</span> <output id="mic-level-value">100%</output></label><input type="range" id="mic-level" disabled min="0" max="200" step="1" value="100">
+<label for="gain"><span data-i18n="gain">伴奏增益</span> <output id="gain-value">0 dB</output></label><input type="range" id="gain" min="-24" max="12" step="1" value="0">
 <label for="speed"><span data-i18n="speed">播放速度</span> <output id="speed-value">1.00×</output></label><input type="range" id="speed" min="0.5" max="2" step="0.05" value="1"><p class="muted hint" data-i18n="speedHint">速度与音调联动；内置软限幅保护输出。</p>
 </div>
 <div class="section-heading"><div><h2 data-i18n="mediaCard">控制中心卡片</h2><p class="muted" data-i18n="mediaCardHint">在通知栏和控制中心的媒体卡片里控制播放</p></div></div>
@@ -49,7 +53,7 @@
 <details class="card diagnostics"><summary data-i18n="diagnostics">运行诊断</summary><div id="diagnostics" class="muted" data-i18n="noData">暂无数据</div></details>
 </section>
 </main>
-<footer><span data-i18n="footer">璃麦 · KernelSU 音频模块</span> <span>v0.1.0.9</span></footer>
+<footer><span data-i18n="footer">璃麦 · KernelSU 音频模块</span> <span>v0.1.0.10</span></footer>
 </div>
 <dialog id="file-browser" aria-labelledby="browser-title">
 <div class="browser-heading"><h2 id="browser-title" data-i18n="browserTitle">从手机导入音频</h2><button id="browser-close" aria-label="关闭文件选择" data-i18n="close" data-i18n-attr="aria-label:closeBrowserAria">关闭</button></div>

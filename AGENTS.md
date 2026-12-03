@@ -9,4 +9,4 @@ Standalone KernelSU module: offline WebUI, native audio daemon, Zygisk capture b
 - WebUI is local to KernelSU. Do not publish to hosted Sites or expose a network listener.
 - Build: scripts/build.ps1. Device test: glassmic-selftest.
 - Re-index this project with codebase-memory after changes.
-- Check official releases/tags or delivery records before allocating public versions. Preserve the delivered module base 0.1.0 and append/increment the fourth revision segment; never reuse a generated revision. Increment versionCode separately. See docs/releases.md.
+- Check official releases/tags or delivery records before allocating public versions. Preserve the formal module base recorded in docs/releases.md and append/increment the fourth revision segment; never reuse a generated revision. Increment versionCode separately.

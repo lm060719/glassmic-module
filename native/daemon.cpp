@@ -246,7 +246,7 @@ public:
     std::string status() {
         reapClients();
         std::ostringstream o;
-        o<<"{\"ok\":true,\"version\":\"0.1.0.11\",\"mode\":"<<audio->mode.load()
+        o<<"{\"ok\":true,\"version\":\"0.1.2\",\"mode\":"<<audio->mode.load()
          <<",\"paused\":"<<(paused?"true":"false")<<",\"loop\":"<<(loop?"true":"false")
          <<",\"liveSupported\":true,\"live\":"<<(liveFd>=0?"true":"false")
          <<",\"liveSource\":"<<json(liveSource)<<",\"liveSession\":"<<json(liveSession?std::to_string(liveSession):"")

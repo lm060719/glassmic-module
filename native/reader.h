@@ -45,7 +45,7 @@ public:
         uint64_t missing=0;
         double step=double(RATE)/rate;
         for(int f=0;f<frames;++f) {
-            float value=0;
+            StereoFrame frame{};
             uint64_t index=uint64_t(cursor_);
             if(mode==uint32_t(Mode::File)) {
                 int future=rate<int(RATE)?8:1;
@@ -56,19 +56,23 @@ public:
                         for(int tap=0;tap<17;++tap) {
                             int64_t position=int64_t(index)+tap-8;
                             position=std::max<int64_t>(int64_t(oldest),position);
-                            value+=sampleLoad(s,uint64_t(position))*filter[tap];
+                            const auto sample=sampleLoad(s,uint64_t(position));
+                            frame.left+=sample.left*filter[tap];
+                            frame.right+=sample.right*filter[tap];
                         }
                     } else {
-                        float a=sampleLoad(s,index),b=sampleLoad(s,index+1);
-                        value=a+float(fraction)*(b-a);
+                        auto a=sampleLoad(s,index),b=sampleLoad(s,index+1);
+                        frame.left=a.left+float(fraction)*(b.left-a.left);
+                        frame.right=a.right+float(fraction)*(b.right-a.right);
                     }
                     cursor_+=step;
                 } else ++missing;
             }
-            value=std::isfinite(value)?std::clamp(value,-1.0f,1.0f):0.0f;
+            const float mono=(frame.left+frame.right)*0.5f;
             for(int c=0;c<channels;++c) {
                 const int index=f*channels+c;
-                float result=value;
+                const float value=channels==1||c>=2?mono:(c==0?frame.left:frame.right);
+                float result=std::isfinite(value)?std::clamp(value,-1.0f,1.0f):0.0f;
                 if(mix) {
                     float mic=floating?static_cast<float*>(out)[index]:static_cast<int16_t*>(out)[index]/32768.0f;
                     if(!std::isfinite(mic))mic=0;

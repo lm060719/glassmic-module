@@ -13,7 +13,7 @@ Decoder::~Decoder() { if(impl_->ready) ma_decoder_uninit(&impl_->decoder); }
 bool Decoder::open(const std::string& path) {
     if(impl_->ready) ma_decoder_uninit(&impl_->decoder);
     impl_->ready=false; impl_->frames=0;
-    auto cfg=ma_decoder_config_init(ma_format_f32,1,48000);
+    auto cfg=ma_decoder_config_init(ma_format_f32,2,48000);
     if(ma_decoder_init_file(path.c_str(),&cfg,&impl_->decoder)!=MA_SUCCESS) return false;
     impl_->ready=true; ma_decoder_get_length_in_pcm_frames(&impl_->decoder,&impl_->frames); return true;
 }

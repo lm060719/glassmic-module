@@ -20,4 +20,4 @@ KernelSU 模块与原 LSPosed APK 的版本编号独立。核对时，原项目�
 | 0.1.0.11 | 13 | 2026-11-16 本地构建，未安装。正式基准仍为 0.1.0，正式 Release 最新为 0.1.0.9；已生成 .10，故递增至 .11。新增 APP 1.5.1.3 实时 PCM 接入、暂停丢弃积压、断流回真麦及 WebUI 实时状态。本机回归与构建通过；新增真机 socket 测试仅编译，未运行。ZIP SHA-256：5818bc6b3db9f88f45376829874b67d09ef58542d8c3f4c9428b68099d718e5e。 |
 | 0.1.2 | 14 | 2026-12-03 [GitHub Release](https://github.com/lm060719/glassmic-module/releases/tag/0.1.2)。包含 0.1.0.9 之后的人声混音和音乐 APP 实时接入。本机打包、Reader 混音和实时缓冲回归通过，真机验证待完成。ZIP SHA-256：2fea6edc2b5ad6afce90728fd90dc0f3237320e3d9e19eb665624433781049fc。 |
 
-后续修订以正式版 0.1.2 为基准，从 0.1.2.1 继续。早期临时生成的 0.1.1 已废弃。
+本地修订 0.1.2.1（versionCode 15）支持文件和实时双声道，保留旧客户端的单声道接入。正式版 [0.1.3](https://github.com/lm060719/glassmic-module/releases/tag/0.1.3)（versionCode 16）搭配 APP 1.5.4 支持双声道。后续修订从 0.1.3.1 继续。早期临时生成的 0.1.1 已废弃。

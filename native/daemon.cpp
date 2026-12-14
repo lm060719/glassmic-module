@@ -46,14 +46,14 @@ public:
     LiveInput liveInput;
     float gain=1, speed=1, peak=0;
     uint64_t sourcePosition=0, duration=0;
-    std::array<float,BLOCK*4+64> cache{};
+    std::array<float,2*(BLOCK*4+64)> cache{};
     size_t cached=0;
     double phase=0;
     explicit Engine(std::string path):data(std::move(path)),runtime(data==DEFAULT_DATA?"/dev/glassmic":data+"/runtime"){}
     ~Engine(){if(liveFd>=0)close(liveFd);if(audio)munmap(audio,sizeof(SharedAudio));if(masterFd>=0)close(masterFd);if(readFd>=0)close(readFd);}
     bool init() {
         mkdir(runtime.c_str(),0700);mkdir((runtime+"/clients").c_str(),0700);
-        masterFd=open((runtime+"/audio.shm").c_str(),O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0600);
+        masterFd=open((runtime+"/audio-v2.shm").c_str(),O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0600);
         if(masterFd<0||ftruncate(masterFd,sizeof(SharedAudio)))return false;
         if(!labelSharedFile(masterFd)){perror("GlassMic shared-file label (check sepolicy.rule)");return false;}
         void* p=mmap(nullptr,sizeof(SharedAudio),PROT_READ|PROT_WRITE,MAP_SHARED,masterFd,0);
@@ -64,7 +64,7 @@ public:
             audio->heartbeatNs.store(0,std::memory_order_release);
             audio->writeFrame.store(0);audio->floorFrame.store(0);audio->generation.fetch_add(1);
         } else audio=new(p) SharedAudio();
-        readFd=open((runtime+"/audio.shm").c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+        readFd=open((runtime+"/audio-v2.shm").c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
         if(readFd<0)return false;
         std::ifstream in(data+"/targets.txt");std::string s;
         while(std::getline(in,s))if(packageName(s)&&!protectedPackage(s))targets.insert(s);
@@ -164,7 +164,7 @@ public:
         if(liveFd>=0){shutdown(liveFd,SHUT_RDWR);close(liveFd);liveFd=-1;}
         liveSource.clear();liveSession=0;liveLastData=0;liveInput=LiveInput{};
     }
-    void fillLive(std::array<float,BLOCK>& out) {
+    void fillLive(std::array<float,BLOCK*2>& out) {
         uint8_t bytes[4096];
         // A malicious/fast producer must not monopolize the pump or control mutex.
         for(int batch=0;batch<8;++batch) {
@@ -178,24 +178,24 @@ public:
             closeLive();paused=true;resetGeneration();audio->mode.store(uint32_t(Mode::Real));return;
         }
         if(paused){liveInput.discard();return;}
-        liveInput.read(out.data(),out.size());
+        liveInput.read(out.data(),BLOCK);
         for(float& value:out) {
             value*=gain;float a=fabsf(value);
             if(a>0.89f)value=copysignf(0.89f+0.11f*tanhf((a-0.89f)/0.11f),value);
             peak=std::max(peak,fabsf(value));
         }
     }
-    void fill(std::array<float,BLOCK>& out) {
+    void fill(std::array<float,BLOCK*2>& out) {
         out.fill(0);peak=0;
         if(liveFd>=0){fillLive(out);return;}
         if(paused||!decoder||audio->mode.load()!=uint32_t(Mode::File))return;
         const size_t need=size_t(std::ceil(BLOCK*speed+phase))+2;
         while(cached<need && !eof) {
-            uint64_t got=decoder->read(cache.data()+cached,need-cached);
+            uint64_t got=decoder->read(cache.data()+2*cached,need-cached);
             cached+=size_t(got);
             if(!got) {
                 if(loop&&duration>1&&decoder->seek(0)) {
-                    uint64_t restarted=decoder->read(cache.data()+cached,need-cached);cached+=size_t(restarted);
+                    uint64_t restarted=decoder->read(cache.data()+2*cached,need-cached);cached+=size_t(restarted);
                     if(!restarted)eof=true;
                 } else eof=true;
             }
@@ -204,15 +204,18 @@ public:
         for(;made<BLOCK;++made) {
             size_t index=size_t(phase);
             if(index>=cached)break;
-            float next=(index+1<cached)?cache[index+1]:cache[index];
-            float value=(cache[index]+float(phase-index)*(next-cache[index]))*gain;
-            float a=fabsf(value);
-            // Soft knee above -1 dBFS. Never wrap integer PCM.
-            if(a>0.89f)value=copysignf(0.89f+0.11f*tanhf((a-0.89f)/0.11f),value);
-            out[made]=value;peak=std::max(peak,fabsf(value));phase+=speed;
+            for(size_t ch=0;ch<2;++ch) {
+                float current=cache[2*index+ch];
+                float next=cache[2*std::min(index+1,cached-1)+ch];
+                float value=(current+float(phase-index)*(next-current))*gain;
+                float a=fabsf(value);
+                if(a>0.89f)value=copysignf(0.89f+0.11f*tanhf((a-0.89f)/0.11f),value);
+                out[2*made+ch]=value;peak=std::max(peak,fabsf(value));
+            }
+            phase+=speed;
         }
         size_t used=std::min(size_t(phase),cached);
-        cached-=used;memmove(cache.data(),cache.data()+used,cached*sizeof(float));phase-=used;
+        cached-=used;memmove(cache.data(),cache.data()+2*used,2*cached*sizeof(float));phase-=used;
         sourcePosition+=used;
         if(loop&&duration)sourcePosition%=duration;
         if(eof&&!cached){paused=true;sourcePosition=duration;}
@@ -225,12 +228,12 @@ public:
         while(running.load()) {
             {
                 std::lock_guard<std::mutex> lock(mutex);
-                uint64_t now=nowNs();std::array<float,BLOCK> out{};
+                uint64_t now=nowNs();std::array<float,BLOCK*2> out{};
                 // Play owns the timeline. A recorder joining later consumes the
                 // current position; opening/closing a recorder never stalls it.
                 fill(out);
                 uint64_t write=audio->writeFrame.load(std::memory_order_relaxed);
-                for(size_t i=0;i<BLOCK;++i)sampleStore(audio,write+i,out[i]);
+                for(size_t i=0;i<BLOCK;++i)sampleStore(audio,write+i,out[2*i],out[2*i+1]);
                 audio->writeFrame.store(write+BLOCK,std::memory_order_release);
                 audio->heartbeatNs.store(now,std::memory_order_release);
             }
@@ -246,9 +249,9 @@ public:
     std::string status() {
         reapClients();
         std::ostringstream o;
-        o<<"{\"ok\":true,\"version\":\"0.1.2\",\"mode\":"<<audio->mode.load()
+        o<<"{\"ok\":true,\"version\":\"0.1.3\",\"mode\":"<<audio->mode.load()
          <<",\"paused\":"<<(paused?"true":"false")<<",\"loop\":"<<(loop?"true":"false")
-         <<",\"liveSupported\":true,\"live\":"<<(liveFd>=0?"true":"false")
+         <<",\"stereoLiveSupported\":true,\"liveSupported\":true,\"live\":"<<(liveFd>=0?"true":"false")
          <<",\"liveSource\":"<<json(liveSource)<<",\"liveSession\":"<<json(liveSession?std::to_string(liveSession):"")
          <<",\"liveFrames\":"<<liveInput.received<<",\"liveDropped\":"<<liveInput.dropped
          <<",\"liveMissing\":"<<liveInput.missing<<",\"liveBufferedMs\":"<<liveInput.buffered()/48
@@ -332,14 +335,15 @@ public:
             if(rename((data+"/targets.txt.tmp").c_str(),(data+"/targets.txt").c_str()))
                 return "{\"ok\":false,\"error\":\"cannot save targets\"}";
             targets=std::move(nextTargets);mirrorTargets();for(auto& c:clients)c->stats->allowed.store(allowed(c->package));break;}
-        case Op::Live:{
+        case Op::Live:
+        case Op::LiveStereo:{
             if(liveFd>=0)return "{\"ok\":false,\"error\":\"live input already active\"}";
             if(!packageName(text)||protectedPackage(text)||targets.count(text)||r.value<=0)
                 return "{\"ok\":false,\"error\":\"invalid live source or session\"}";
             int fd=fcntl(socket,F_DUPFD_CLOEXEC,0);
             if(fd<0)return "{\"ok\":false,\"error\":\"cannot open live input\"}";
-            int receiveBuffer=8192;setsockopt(fd,SOL_SOCKET,SO_RCVBUF,&receiveBuffer,sizeof(receiveBuffer));
-            liveFd=fd;liveSource=text;liveSession=r.value;liveLastData=nowNs();liveInput=LiveInput{};
+            int receiveBuffer=r.op==Op::LiveStereo?16384:8192;setsockopt(fd,SOL_SOCKET,SO_RCVBUF,&receiveBuffer,sizeof(receiveBuffer));
+            liveFd=fd;liveSource=text;liveSession=r.value;liveLastData=nowNs();liveInput=LiveInput(r.op==Op::LiveStereo);
             paused=false;resetGeneration();audio->mode.store(uint32_t(Mode::File),std::memory_order_release);
             return "{\"ok\":true,\"liveSession\":"+json(std::to_string(liveSession))+"}";}
         case Op::Attach:{

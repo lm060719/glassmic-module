@@ -29,6 +29,13 @@ inline void readerRegression() {
             check(abs(int(ints[n])-int(lrintf(expected*32767)))<=1,"PCM16 normalization");
         }
     }
+    for(int rate:{16000,44100,48000,96000}) {
+        reset(0);audio.mixEnabled.store(0);
+        for(int i=0;i<4000;++i)sampleStore(&audio,i,0.5f,-0.25f);
+        Reader stereo,mono;float pair[2]{},average=0;
+        check(stereo.fill(&audio,&stats,pair,true,2,rate,1)&&fabsf(pair[0]-0.5f)<1e-4f&&fabsf(pair[1]+0.25f)<1e-4f,"independent stereo");
+        check(mono.fill(&audio,&stats,&average,true,1,rate,1)&&fabsf(average-0.125f)<1e-4f,"stereo downmix");
+    }
     reset(0.25f);Reader reader;std::array<float,64> pcm{};
     pcm.fill(0.125f);audio.micLevel.store(200);
     reader.fill(&audio,&stats,pcm.data(),true,1,48000,64);

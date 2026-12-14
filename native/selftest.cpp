@@ -91,8 +91,8 @@ static int selinuxProbe(const char* data,const char* backend) {
     check(observed->reads.load()>0,"sandbox consumer statistics reached root daemon");
     munmap(observed,sizeof(ClientStats));puts("SELINUX PROBE PASSED");return 0;
 }
-static int liveConnect(const char* data,const char* source,bool accepted=true) {
-    gm::Request r;r.op=gm::Op::Live;r.value=123456789012345LL;strncpy(r.text,source,sizeof(r.text)-1);
+static int liveConnect(const char* data,const char* source,bool accepted=true,bool stereo=false) {
+    gm::Request r;r.op=stereo?gm::Op::LiveStereo:gm::Op::Live;r.value=123456789012345LL;strncpy(r.text,source,sizeof(r.text)-1);
     int fd=gm::connectDaemon(data);check(fd>=0,"live socket connected");
     timeval timeout{3,0};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
     setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
@@ -127,7 +127,19 @@ static void liveIntegration(const char* data,Connection& consumer) {
     for(int i=0;i<250&&consumer.audio->mode.load()!=uint32_t(Mode::Real);++i)usleep(10000);
     check(consumer.audio->mode.load()==uint32_t(Mode::Real),"stalled producer restores real microphone");
     char byte;check(read(fd,&byte,1)==0,"stalled producer receives EOF");close(fd);
-    fd=liveConnect(data,"com.example.music");request(data,Op::Silence);
+    fd=liveConnect(data,"com.example.music",true,true);
+    std::array<int16_t,1920> pairs{};
+    for(size_t i=0;i<pairs.size();i+=2){pairs[i]=8192;pairs[i+1]=-4096;}
+    int matched=0;
+    for(int i=0;i<12;++i){
+        check(fullWrite(fd,pairs.data(),sizeof(pairs)),"stereo live send");
+        usleep(20000);
+        check(reader.fill(consumer.audio,consumer.stats,out.data(),true,2,48000,480),"stereo live fill");
+        for(size_t j=0;j<out.size();j+=2)if(out[j]==0.25f&&out[j+1]==-0.125f)++matched;
+    }
+    check(matched>2000,"independent live socket channels");
+    printf("Stereo live: %d matching frames\n",matched);
+    request(data,Op::Silence);
     check(read(fd,&byte,1)==0,"source switch closes live owner socket");close(fd);
     request(data,Op::Real);
 }
@@ -145,15 +157,18 @@ static int integration(const char* data,const char* daemon) {
     request(data,Op::Seek,"",0);
     Connection first(data),second(data);Reader a,b;
     request(data,Op::Play);
-    std::array<float,960> mono{};std::array<float,640> stereo{};double energyA=0,energyB=0;
+    std::array<float,960> mono{};std::array<float,640> stereo{};double energyA=0,energyB=0,left=0,right=0;
     for(int i=0;i<100;++i) {
         a.fill(first.audio,first.stats,mono.data(),true,1,48000,960);
         b.fill(second.audio,second.stats,stereo.data(),true,2,16000,320);
-        if(i>5){for(float v:mono)energyA+=v*v;for(float v:stereo)energyB+=v*v;}
+        if(i>5){for(float v:mono)energyA+=v*v;for(float v:stereo)energyB+=v*v;
+            for(size_t j=0;j<stereo.size();j+=2){left+=stereo[j]*stereo[j];right+=stereo[j+1]*stereo[j+1];}}
         usleep(20000);
     }
     double rmsA=sqrt(energyA/(94*960)),rmsB=sqrt(energyB/(94*640));
     printf("RMS: master=%f resampled=%f; missing=%llu/%llu\n",rmsA,rmsB,(unsigned long long)first.stats->missing.load(),(unsigned long long)second.stats->missing.load());
+    printf("Decoded stereo RMS: L=%f R=%f\n",sqrt(left/(94*320)),sqrt(right/(94*320)));
+    if(getenv("GLASSMIC_STEREO_FIXTURE"))check(left>2*right&&right>1,"independent file channels");
     check(rmsA>0.1&&rmsA<0.3&&fabs(rmsA-rmsB)<0.03,"two independent consumers receive decoded audio");
     check(first.stats->missing.load()<4000&&second.stats->missing.load()<1400,"bounded startup underrun");
     request(data,Op::Pause);a.fill(first.audio,first.stats,mono.data(),true,1,48000,960);
@@ -240,7 +255,7 @@ int main(int argc,char** argv) {
     check(packageName("io.mo.glassmic.probe")&&!packageName("a;reboot"),"package validation");
     if(argc>1) {
         Decoder decoder;check(decoder.open(argv[1]),"native file decoder");
-        std::array<float,480> decoded{};check(decoder.read(decoded.data(),480)==480,"decoded audio frames");
+        std::array<float,960> decoded{};check(decoder.read(decoded.data(),480)==480,"decoded audio frames");
         check(decoder.seek(0),"decoder seek");
     }
     if(argc>2) {

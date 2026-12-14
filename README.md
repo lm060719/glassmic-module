@@ -4,7 +4,7 @@ KernelSU 模块内的虚拟麦克风：WebUI 控制、独立原生音频引擎�
 ## 安装和使用
 需要 arm64-v8a、Android 10 以上、KernelSU，以及兼容系统的 Zygisk 实现。设备上已有 Zygisk Next 时无需重复安装。本模块不包含 Zygisk 运行时。
 
-1. 下载模块 ZIP，在 KernelSU 中安装后重启设备。升级保留现有音频和设置。[下载 0.1.2](https://github.com/lm060719/glassmic-module/releases/download/0.1.2/glassmic-0.1.2-arm64.zip)
+1. 下载模块 ZIP，在 KernelSU 中安装后重启设备。升级保留现有音频和设置。[下载 0.1.3](https://github.com/lm060719/glassmic-module/releases/download/0.1.3/glassmic-0.1.3-arm64.zip)
 2. 在模块列表打开璃麦的 WebUI。右上角按钮可切换中文 / English。
 3. 在「设置 → 生效应用」选择目标应用并保存。首次选择的应用需要在下次正常启动时加载后端。
 4. 点击「导入音频」，在模块文件选择页勾选内部存储中的 WAV / MP3 / FLAC。文件直接复制到音频库，原文件保留。云盘等位置可使用「系统文件选择器」。
@@ -81,7 +81,7 @@ WebUI「设置」或 GlassMic APP 1.5.1.2 的 KSU 控制页/悬浮窗可开启�
 
 配合 GlassMic APP 1.5.1.3，在 KSU 控制页选择音乐应用并开始实时接入；悬浮窗可以开始/停止、暂停/继续并调节混音。手机仍可正常播放。系统音乐应用也可选择，但系统关键 UID、GlassMic 自身及录音目标不能作为音源。
 
-APP 管理的 root AudioPolicy 采集进程输出 48 kHz 单声道 PCM16，通过现有 root-only Unix socket 直接送给模块。模块使用有界缓冲，实时模式支持增益与人声混音，暂停期间持续丢弃输入，恢复后不会回放暂停期间的积压；Seek、变速和循环仅用于文件播放。WebUI 显示实时音源并可暂停、恢复或切换回真麦/静音/文件。
+APP 管理的 root AudioPolicy 采集进程输出 48 kHz 双声道 PCM16（APP 1.5.4 起，旧客户端仍使用单声道），通过现有 root-only Unix socket 直接送给模块。模块使用有界缓冲，实时模式支持增益与人声混音，暂停期间持续丢弃输入，恢复后不会回放暂停期间的积压；Seek、变速和循环仅用于文件播放。WebUI 显示实时音源并可暂停、恢复或切换回真麦/静音/文件。
 
 实时接入依赖 APP 服务存活；采集进程退出、连接关闭或连续 2 秒无 PCM 时恢复真实麦克风。关闭模块实时连接也会通知采集进程退出并释放 AudioPolicy。文件播放、TTS、WebUI 和录音后端仍可独立使用。
 
